@@ -78,7 +78,7 @@ ApiUsw2(
 )
 
 cdk.Tags.of(app).add('Alias','api')
-cdk.Tags.of(app).add('GitHub','https://github.com/jblukach/api')
+cdk.Tags.of(app).add('GitHub','https://github.com/johnlukach/api')
 cdk.Tags.of(app).add('Org','lukach.io')
 
 app.synth()

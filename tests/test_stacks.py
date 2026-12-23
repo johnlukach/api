@@ -273,12 +273,53 @@ class ApiStackTests(unittest.TestCase):
                     Match.object_like({
                         'Condition': {
                             'StringLike': {
-                                'token.actions.githubusercontent.com:sub': 'repo:jblukach@84751182/api@1117958754:*'
+                                'token.actions.githubusercontent.com:sub': 'repo:johnlukach@371050659/api@1117958754:*'
                             }
                         }
                     })
                 ])
             }
+        })
+
+    def test_github_runner_uses_connection_and_workflow_webhook(self):
+        self.template.has_parameter('GitHubConnectionArn', {'Type': 'String'})
+        self.template.has_resource_properties('AWS::CodeBuild::Project', {
+            'Name': 'api',
+            'Source': {
+                'Type': 'GITHUB',
+                'Location': 'https://github.com/johnlukach/api.git',
+                'Auth': {
+                    'Type': 'CODECONNECTIONS',
+                    'Resource': {'Ref': 'GitHubConnectionArn'}
+                },
+                'ReportBuildStatus': False
+            },
+            'Triggers': {
+                'Webhook': True,
+                'FilterGroups': [[{
+                    'Type': 'EVENT',
+                    'Pattern': 'WORKFLOW_JOB_QUEUED'
+                }]]
+            }
+        })
+        self.template.has_resource_properties('AWS::IAM::Role', {
+            'AssumeRolePolicyDocument': {
+                'Statement': Match.array_with([Match.object_like({
+                    'Principal': {'Service': 'codebuild.amazonaws.com'}
+                })])
+            },
+            'Policies': Match.array_with([Match.object_like({
+                'PolicyDocument': {
+                    'Statement': Match.array_with([Match.object_like({
+                        'Action': [
+                            'codeconnections:GetConnection',
+                            'codeconnections:GetConnectionToken',
+                            'codeconnections:UseConnection'
+                        ],
+                        'Resource': {'Ref': 'GitHubConnectionArn'}
+                    })])
+                }
+            })])
         })
 
 

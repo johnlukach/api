@@ -1,10 +1,10 @@
 # API Ingress on AWS CDK
 
-This repository deploys the public API Gateway ingress for [`jblukach/geo`](https://github.com/jblukach/geo), [`jblukach/distillery`](https://github.com/jblukach/distillery), OSINT, and [`jblukach/mcp`](https://github.com/jblukach/mcp). It publishes `api.lukach.io` with AWS CDK across three regions. The apex name uses Route 53 health-check-based failover between API Gateway regional endpoints in us-east-1 and us-west-2; us-east-2 provides an additional regional endpoint.
+This repository deploys the public API Gateway ingress for [`johnlukach/geo`](https://github.com/johnlukach/geo), [`johnlukach/distillery`](https://github.com/johnlukach/distillery), OSINT, and [`johnlukach/mcp`](https://github.com/johnlukach/mcp). It publishes `api.lukach.io` with AWS CDK across three regions. The apex name uses Route 53 health-check-based failover between API Gateway regional endpoints in us-east-1 and us-west-2; us-east-2 provides an additional regional endpoint.
 
 The stacks are:
 
-- `ApiStack` (us-east-2): GitHub OIDC provider and deployment IAM role.
+- `ApiStack` (us-east-2): CodeBuild GitHub Actions runner, GitHub OIDC provider, and deployment IAM role.
 - `ApiUse1` (us-east-1): Route 53 hosted zone, primary API, and hosted-zone ID SSM parameter.
 - `ApiUse2` (us-east-2): Regional API endpoint and DNS records.
 - `ApiUsw2` (us-west-2): Route 53 secondary API and failover endpoint.
@@ -21,8 +21,9 @@ The stacks are:
 ### What Gets Created
 
 `ApiStack`:
+- CodeBuild project `api` with a GitHub Actions runner webhook and an existing CodeConnections connection
 - GitHub Actions OIDC identity provider (`token.actions.githubusercontent.com`)
-- IAM role trusted by `repo:jblukach@84751182/api@1117958754:*`
+- IAM role trusted by `repo:johnlukach@371050659/api@1117958754:*`
 - CDK deployment permissions for CloudFormation, S3, KMS, IAM pass role, and SSM bootstrap version checks
 
 `ApiUse1`:
@@ -45,7 +46,7 @@ The stacks are:
 - CORS preflight support for browser clients of the public geo, OSINT, and MCP endpoints
 - CloudFormation outputs for API ID, API endpoint, and scoped Lambda invoke source ARN patterns
 
-`ApiUse1` also creates the primary `api.lukach.io` endpoint, an HTTPS `/health` route, CORS preflight support, and CloudFormation outputs for the API ID, API endpoint, and scoped Lambda invoke source ARN patterns. Route 53 checks `https://use1.api.lukach.io/health`; when it fails, traffic moves to the us-west-2 secondary records. API Gateway aliases have target-health evaluation disabled because the explicit Route 53 health check controls failover.
+`ApiUse1` also creates the primary `api.lukach.io` endpoint, CORS preflight support, and CloudFormation outputs for the API ID, API endpoint, and scoped Lambda invoke source ARN patterns. Each regional API provides `GET /health`, backed by a Lambda that returns its AWS region. Route 53 checks `https://use1.api.lukach.io/health`; when it fails, traffic moves to the us-west-2 secondary records. API Gateway aliases have target-health evaluation disabled because the explicit Route 53 health check controls failover. Each API stage logs requests and has a default throttle of 2 requests per second with a burst limit of 5.
 
 ## API Routes
 
@@ -57,7 +58,7 @@ Regional base URLs:
 - `https://use2.api.lukach.io`
 - `https://usw2.api.lukach.io`
 
-Geo routes for [`jblukach/geo`](https://github.com/jblukach/geo):
+Geo routes for [`johnlukach/geo`](https://github.com/johnlukach/geo):
 
 - `GET /geo`
 - `POST /geo`
@@ -83,7 +84,7 @@ curl "https://api.lukach.io/geo/2001%3Adb8%3A%3A1"
 
 For IPv6 path input, URL-encode colons (`:`). Query values for `ip` may be repeated or comma-separated. For POST input, send `Content-Type: application/json` with either an `ip` string or an `ips` array. `GET /geo` without an IP looks up the request source address.
 
-CIDR routes for [`jblukach/distillery`](https://github.com/jblukach/distillery):
+CIDR routes for [`johnlukach/distillery`](https://github.com/johnlukach/distillery):
 
 - `GET /cidr`
 - `POST /cidr`
@@ -99,7 +100,7 @@ OSINT routes:
 
 All three integrations use HTTP API payload format 2.0.
 
-MCP routes for [`jblukach/mcp`](https://github.com/jblukach/mcp):
+MCP routes for [`johnlukach/mcp`](https://github.com/johnlukach/mcp):
 
 - `ANY /mcp`
 - `ANY /mcp/{proxy+}`
@@ -133,6 +134,7 @@ API Gateway handles CORS preflight for browser clients. Allowed request headers 
 - AWS CDK v2 CLI (`cdk --version`)
 - AWS credentials/profile with permissions to deploy all four stacks
 - CDK bootstrap with qualifier `lukach` in each deployed region
+- An available GitHub CodeConnections connection in us-east-2, with its GitHub App installed on `johnlukach/api` and permitted to manage webhooks
 
 The code references bootstrap execution roles with qualifier `lukach` in:
 
@@ -199,6 +201,7 @@ Retrieve them after deployment with:
 ```bash
 aws cloudformation describe-stacks \
   --stack-name ApiUse1 \
+  --region us-east-1 \
   --query "Stacks[0].Outputs" \
   --output table \
   --profile <your-profile>
@@ -239,10 +242,11 @@ cdk synth --profile <your-profile> -c account=<aws-account-id>
 cdk diff ApiStack ApiUse1 ApiUse2 ApiUsw2 --profile <your-profile> -c account=<aws-account-id>
 ```
 
-5. Deploy in order. `ApiUse2` and `ApiUsw2` read the hosted-zone ID from the SSM parameter created by `ApiUse1`, so deploy them only after `ApiUse1` completes.
+5. Deploy in order. On the first deployment, supply the existing connection ARN to `ApiStack`; CloudFormation retains the parameter for subsequent updates. `ApiUse2` and `ApiUsw2` read the hosted-zone ID from the SSM parameter created by `ApiUse1`, so deploy them only after `ApiUse1` completes.
 
 ```bash
-cdk deploy ApiStack --require-approval never --profile <your-profile> -c account=<aws-account-id>
+cdk deploy ApiStack --require-approval never --profile <your-profile> -c account=<aws-account-id> \
+  --parameters 'ApiStack:GitHubConnectionArn=<connection-arn>'
 cdk deploy ApiUse1 --require-approval never --profile <your-profile> -c account=<aws-account-id>
 cdk deploy ApiUse2 --require-approval never --profile <your-profile> -c account=<aws-account-id>
 cdk deploy ApiUsw2 --require-approval never --profile <your-profile> -c account=<aws-account-id>
@@ -250,17 +254,28 @@ cdk deploy ApiUsw2 --require-approval never --profile <your-profile> -c account=
 
 `cdk deploy --all` is not recommended for a first deployment because the regional stacks perform a runtime SSM lookup of the hosted-zone parameter.
 
+The CodeBuild runner must be deployed before the workflow can run. Find an available connection with:
+
+```bash
+aws codeconnections list-connections \
+  --region us-east-2 \
+  --profile <your-profile>
+```
+
 The GitHub Actions role is created by `ApiStack`. Retrieve its ARN after deployment with:
 
 ```bash
-aws cloudformation describe-stack-resources \
+aws cloudformation describe-stacks \
   --stack-name ApiStack \
-  --query "StackResources[?ResourceType=='AWS::IAM::Role'].PhysicalResourceId" \
+  --region us-east-2 \
+  --query "Stacks[0].Outputs[?OutputKey=='GitHubActionsRoleArn'].OutputValue | [0]" \
   --output text \
   --profile <your-profile>
 ```
 
-Configure that role ARN as the GitHub Actions OIDC role used by workflows in `jblukach/api`. The trust policy currently permits subjects matching `repo:jblukach@84751182/api@1117958754:*`.
+Set the repository's `ROLE` Actions secret to this ARN. Its OIDC subject must match `repo:johnlukach@371050659/api@1117958754:*`. The workflow uses `codebuild-api-${{ github.run_id }}-${{ github.run_attempt }}`, assumes the role via OIDC, and deploys all four stacks. It runs on manual dispatch, monthly at 02:00 UTC on the first, and on pushes to `main` affecting Python files, CDK configuration, requirements, or the workflow itself.
+
+After deploying the runner for the first time, commit and push its CDK definition before manually running the workflow. Deploying an older revision that does not define the runner can remove it from `ApiStack`.
 
 ## Troubleshooting
 
@@ -344,12 +359,15 @@ The suite synthesizes each stack and asserts the CloudFormation template, so it 
 python -m unittest discover -s tests -v
 ```
 
-It covers the geo, CIDR, OSINT, and MCP route keys, payload format 2.0 integrations, CORS headers and methods, stage throttling and access logging, dual-stack domains, the Route 53 primary/secondary failover records and health check, the Lambda permission source-ARN outputs, and the GitHub OIDC role trust scope.
+If jsii rejects a group-writable cache directory, run the command with `JSII_RUNTIME_PACKAGE_CACHE=disabled`.
+
+It covers the geo, CIDR, OSINT, and MCP route keys, payload format 2.0 integrations, CORS headers and methods, stage throttling and access logging, dual-stack domains, the Route 53 primary/secondary failover records and health check, the Lambda permission source-ARN outputs, the CodeBuild connection and webhook, and the GitHub OIDC role trust scope.
 
 ## Project Structure
 
 ```text
 .
+├── .github/workflows/api.yaml
 ├── api/
 │   ├── __init__.py
 │   ├── api_stack.py
